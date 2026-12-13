@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/srv PIP_NO_CACHE_DIR=1
+WORKDIR /srv
+RUN useradd --system --uid 10001 --no-create-home app
+COPY services /tmp/services
+RUN pip install -r /tmp/services/auth/requirements.txt -r /tmp/services/risk/requirements.txt -r /tmp/services/ai/requirements.txt -r /tmp/services/audit/requirements.txt -r /tmp/services/gateway/requirements.txt && rm -rf /tmp/services
+COPY libs/rl_common /srv/rl_common
+COPY services/auth/auth_service /srv/auth_service
+COPY services/risk/risk_service /srv/risk_service
+COPY services/ai/ai_service /srv/ai_service
+COPY services/audit/audit_service /srv/audit_service
+COPY services/gateway/gateway_service /srv/gateway_service
+COPY scripts/render_start.py /srv/render_start.py
+USER 10001
+CMD ["python", "/srv/render_start.py"]

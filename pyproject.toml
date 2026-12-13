@@ -1,0 +1,17 @@
+[tool.pytest.ini_options]
+pythonpath = [
+    "libs",
+    "services/gateway",
+    "services/auth",
+    "services/risk",
+    "services/ai",
+    "services/audit",
+]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F"]

@@ -1,0 +1,152 @@
+name: risklens
+
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    - backend
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-internal-secrets: &internal-secrets
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run python scripts/gen_env.py first}
+  ENABLE_DOCS: "false"
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: risklens_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run python scripts/gen_env.py first}
+      DB_SERVICE_PASSWORD: ${DB_SERVICE_PASSWORD:?run python scripts/gen_env.py first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U risklens_admin -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - backend
+
+  audit:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/audit/Dockerfile
+    environment:
+      <<: *internal-secrets
+      DATABASE_URL: postgresql+psycopg://audit_svc:${DB_SERVICE_PASSWORD}@postgres:5432/audit_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: {cpus: "0.50", memory: 384M}
+
+  auth:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    environment:
+      <<: *internal-secrets
+      DATABASE_URL: postgresql+psycopg://auth_svc:${DB_SERVICE_PASSWORD}@postgres:5432/auth_db
+      JWT_SECRET: ${JWT_SECRET:?run python scripts/gen_env.py first}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run python scripts/gen_env.py first}
+      TOKEN_TTL_SECONDS: ${TOKEN_TTL_SECONDS:-1800}
+      AUDIT_URL: http://audit:8004
+    depends_on:
+      postgres:
+        condition: service_healthy
+      audit:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: {cpus: "0.50", memory: 384M}
+
+  risk:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/risk/Dockerfile
+    environment:
+      <<: *internal-secrets
+      DATABASE_URL: postgresql+psycopg://risk_svc:${DB_SERVICE_PASSWORD}@postgres:5432/risk_db
+      RISK_APPETITE: ${RISK_APPETITE:-9}
+      AUDIT_URL: http://audit:8004
+    depends_on:
+      postgres:
+        condition: service_healthy
+      audit:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: {cpus: "0.75", memory: 512M}
+
+  ai:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/ai/Dockerfile
+    environment:
+      <<: *internal-secrets
+      DATABASE_URL: postgresql+psycopg://ai_svc:${DB_SERVICE_PASSWORD}@postgres:5432/ai_db
+      AUDIT_URL: http://audit:8004
+    depends_on:
+      postgres:
+        condition: service_healthy
+      audit:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: {cpus: "0.75", memory: 512M}
+
+  gateway:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      <<: *internal-secrets
+      JWT_SECRET: ${JWT_SECRET:?run python scripts/gen_env.py first}
+      AUTH_URL: http://auth:8001
+      RISK_URL: http://risk:8002
+      AI_URL: http://ai:8003
+      AUDIT_URL: http://audit:8004
+      LOGIN_RATE_PER_MIN: ${LOGIN_RATE_PER_MIN:-10}
+      GENERAL_RATE_PER_MIN: ${GENERAL_RATE_PER_MIN:-300}
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      auth:
+        condition: service_healthy
+      risk:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+      audit:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: {cpus: "0.75", memory: 384M}
+
+networks:
+  backend:
+
+volumes:
+  pgdata:
